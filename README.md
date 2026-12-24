@@ -235,13 +235,13 @@ Credit-Risk-Modelling-App/
 ### Clone Repository
 
 ```bash
-git clone https://github.com/philomath57/Credit-Risk-Modelling-App.git
+git clone https://github.com/bharadwaj-2/Credit_risk_analytics.git
 ```
 
 ### Navigate to Project Directory
 
 ```bash
-cd Credit-Risk-Modelling-App
+cd Credit_risk_analytics
 ```
 
 ### Install Dependencies
