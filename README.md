@@ -21,6 +21,9 @@ The objective of this project is to assist financial institutions in identifying
 - Fairness analysis using Fairlearn
 - Responsible AI-focused credit risk assessment
 - User-friendly interface for credit analysts and lending institutions
+- Risk categories and individual explanations
+- PDF report downloadable, with the result and applicant details
+  
 
 ---
 
