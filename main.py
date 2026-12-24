@@ -31,6 +31,24 @@ LABELS = {k: v[0] for fields in SECTIONS.values() for k, v in fields.items()} | 
     "loan_purpose": "Loan purpose", "residence_type": "Residence type", "loan_type": "Loan type"}
 COLOURS = {"Low": "green", "Medium": "orange", "High": "red"}
 
+HELP = {
+    "age": "Applicant's age in completed years.",
+    "income": "Total yearly income, as a plain number without commas.",
+    "number_of_dependants": "People who rely on the applicant financially.",
+    "years_at_current_address": "Full years lived at the present address.",
+    "residence_type": "Whether the home is owned, rented or under a mortgage.",
+    "loan_amount": "Amount requested, in the same currency as income.",
+    "loan_tenure_months": "Time to repay the loan. For example, 3 years = 36.",
+    "loan_purpose": "What the loan will be used for.",
+    "loan_type": "Secured loans are backed by an asset (collateral); unsecured loans are not.",
+    "number_of_open_accounts": "Loan accounts that are still active.",
+    "number_of_closed_accounts": "Loan accounts already closed.",
+    "total_loan_months": "Combined length, in months, of the applicant's loans.",
+    "total_dpd": "DPD means days past due: total days payments were late. Enter 0 if never late.",
+    "enquiry_count": "Times lenders have checked the applicant's credit report.",
+    "credit_utilization_ratio": "Share of available credit in use. 30,000 used of a 100,000 limit = 30.",
+}
+
 st.set_page_config(page_title="Credit risk assessment", page_icon="📊", layout="wide")
 st.title("Credit risk assessment")
 st.caption("Estimate the probability of loan default and see what drives it.")
@@ -43,20 +61,23 @@ with st.sidebar:
     st.divider()
     st.caption("LightGBM model with calibrated probabilities. For decision support only.")
 
+with st.expander("What do these fields mean?"):
+    st.markdown("\n".join(f"- **{LABELS[k]}:** {text}" for k, text in HELP.items()))
+
 inputs = {}
 with st.form("applicant"):
     for column, (section, fields) in zip(st.columns(3), SECTIONS.items()):
         with column.container(border=True, height="stretch"):
             st.subheader(section)
             for name in CHOICES.get(section, []):
-                inputs[name] = st.selectbox(LABELS[name], CATEGORIES[name])
+                inputs[name] = st.selectbox(LABELS[name], CATEGORIES[name], help=HELP[name])
             # Credit history has six fields, so lay it out in two columns.
             grid = st.columns(2) if len(fields) > 4 else [st]
             for i, (name, (label, low, high, whole)) in enumerate(fields.items()):
                 kind = int if whole else float
                 inputs[name] = grid[i % len(grid)].number_input(
                     label, min_value=kind(low), max_value=None if high is None else kind(high),
-                    value=None, step=kind(1))
+                    value=None, step=kind(1), help=HELP[name])
     submitted = st.form_submit_button("Assess risk", type="primary", width="stretch")
 
 if not submitted:
