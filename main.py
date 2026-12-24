@@ -1,98 +1,105 @@
+import altair as alt
+import pandas as pd
 import streamlit as st
-from prediction_helper import predict
 
+from prediction_helper import CATEGORIES, HIGH_FROM, MEDIUM_FROM, predict
+from report import build_report
 
-
-st.title("Credit Risk Categorisation App")
-
-col1, col2, col3 = st.columns(3)
-
-with col1:
-    loan_purpose = st.selectbox(
-    "Please Select Loan Purpose: ", ["Business", "Home", "Personal", "Education"])
-with col2:
-    customer_age = st.number_input("Please Enter your Age: ")
-with col3:
-    customer_income = st.number_input("Please Enter your Annual Income: ")
-
-
-col4, col5, col6 = st.columns(3)
-
-with col4:
-    customer_dependants = st.number_input("Please Enter your Dependants: ")
-with col5:
-    customer_year_current_address = st.number_input("Please Enter Years at Current Address: ")
-with col6:
-    residence_type = st.selectbox("Please Select Residence Type: ", ["Mortgage", "Owned","Rented"])
-
-col7, col8, col9 = st.columns(3)
-
-with col7:
-    loan_type = st.selectbox("Please Select Loan Type: ", ["Secured", "Unsecured"])
-with col8:
-    loan_amount = st.number_input("Please Enter Loan Amount: ")
-with col9:
-    loan_tenure_months = st.number_input("Please Enter Loan Tenure (Months): ")
-
-col10, col11, col12 = st.columns(3)
-
-with col10:
-    number_of_open_accounts = st.number_input("Please Enter Number of Open Accounts: ")
-with col11:
-    number_of_closed_accounts = st.number_input("Please Enter Number of Closed Accounts: ")
-with col12:
-    total_loan_months = st.number_input("Please Enter Total Loan Months: ")
-
-
-col13, col14, col15 = st.columns(3)
-
-with col13:
-    total_dpd = st.number_input("Please Enter Total DPD: ")
-with col14:
-    enquiry_count = st.number_input("Please Enter Enquiry Count: ")
-with col15:
-    credit_utilization_ratio = st.number_input("Please Enter Credit Utilization Ratio: ")
-
-
-input_dict = {
-    "age": customer_age,
-    "income": customer_income,
-    "number_of_dependants": customer_dependants,
-    "years_at_current_address": customer_year_current_address,
-    "loan_amount": loan_amount,
-    "loan_tenure_months": loan_tenure_months,
-    "number_of_open_accounts": number_of_open_accounts,
-    "number_of_closed_accounts": number_of_closed_accounts,
-    "total_loan_months": total_loan_months,
-    "total_dpd": total_dpd,
-    "enquiry_count": enquiry_count,
-    "credit_utilization_ratio": credit_utilization_ratio,
-
-    "loan_purpose": loan_purpose,
-
-    "residence_type": residence_type,
-
-
-    "loan_type": loan_type
+# section -> key: (label, minimum, maximum, whole number)
+SECTIONS = {
+    "Applicant": {
+        "age": ("Age (years)", 18, 100, True),
+        "income": ("Annual income", 1, None, True),
+        "number_of_dependants": ("Dependants", 0, 20, True),
+        "years_at_current_address": ("Years at current address", 0, 100, True),
+    },
+    "Loan": {
+        "loan_amount": ("Loan amount", 1, None, True),
+        "loan_tenure_months": ("Loan tenure (months)", 1, 480, True),
+    },
+    "Credit history": {
+        "number_of_open_accounts": ("Open accounts", 0, 50, True),
+        "number_of_closed_accounts": ("Closed accounts", 0, 50, True),
+        "total_loan_months": ("Total loan months", 0, 1200, True),
+        "total_dpd": ("Total days past due", 0, 10000, True),
+        "enquiry_count": ("Credit enquiries", 0, 100, True),
+        "credit_utilization_ratio": ("Credit utilisation (%)", 0, 100, False),
+    },
 }
+CHOICES = {"Applicant": ["residence_type"], "Loan": ["loan_purpose", "loan_type"]}
+LABELS = {k: v[0] for fields in SECTIONS.values() for k, v in fields.items()} | {
+    "loan_purpose": "Loan purpose", "residence_type": "Residence type", "loan_type": "Loan type"}
+COLOURS = {"Low": "green", "Medium": "orange", "High": "red"}
 
+st.set_page_config(page_title="Credit risk assessment", page_icon="📊", layout="wide")
+st.title("Credit risk assessment")
+st.caption("Estimate the probability of loan default and see what drives it.")
 
-st.markdown("---")
+with st.sidebar:
+    st.header("Risk categories")
+    st.markdown(f":green-badge[Low] below {MEDIUM_FROM:.0%}\n\n"
+                f":orange-badge[Medium] {MEDIUM_FROM:.0%} to below {HIGH_FROM:.0%}\n\n"
+                f":red-badge[High] {HIGH_FROM:.0%} and above")
+    st.divider()
+    st.caption("LightGBM model with calibrated probabilities. For decision support only.")
 
-if st.button("Check Loan Approval"):
+inputs = {}
+with st.form("applicant"):
+    for column, (section, fields) in zip(st.columns(3), SECTIONS.items()):
+        with column.container(border=True, height="stretch"):
+            st.subheader(section)
+            for name in CHOICES.get(section, []):
+                inputs[name] = st.selectbox(LABELS[name], CATEGORIES[name])
+            # Credit history has six fields, so lay it out in two columns.
+            grid = st.columns(2) if len(fields) > 4 else [st]
+            for i, (name, (label, low, high, whole)) in enumerate(fields.items()):
+                kind = int if whole else float
+                inputs[name] = grid[i % len(grid)].number_input(
+                    label, min_value=kind(low), max_value=None if high is None else kind(high),
+                    value=None, step=kind(1))
+    submitted = st.form_submit_button("Assess risk", type="primary", width="stretch")
 
-    message, confidence = predict(input_dict)
+if not submitted:
+    st.info("Fill in the three sections and select **Assess risk**.")
+    st.stop()
 
-    st.subheader("Prediction Result")
+missing = [LABELS[k] for k, v in inputs.items() if v is None]
+if missing:
+    st.error("Fill in these fields: " + ", ".join(missing))
+    st.stop()
 
-    if confidence > 0.8:
-        st.success(message)
-    else:
-        st.warning(message)
+probability, category, contributions = predict(inputs)
+shown = "below 0.1%" if probability < 0.001 else f"{probability:.1%}"
+colour = COLOURS[category]
 
-    st.write(f"Confidence Score: {confidence:.2%}")
+left, right = st.columns([1, 2])
+with left.container(border=True, height="stretch"):
+    st.subheader("Result")
+    st.markdown(f":{colour}-badge[{category} risk]")
+    st.metric("Probability of default", shown)
+    st.progress(min(probability, 1.0))
+    ratio = inputs["loan_amount"] / inputs["income"]
+    st.metric("Loan to annual income", f"{ratio:.2f}×")
+    st.download_button(
+        "Download PDF report",
+        data=build_report(inputs, probability, category, contributions, LABELS),
+        file_name="credit_risk_report.pdf", mime="application/pdf",
+        on_click="ignore", width="stretch")
 
-
-
-
-
+with right.container(border=True, height="stretch"):
+    st.subheader("What drove this result")
+    top = sorted(contributions.items(), key=lambda kv: abs(kv[1]), reverse=True)[:6]
+    chart = pd.DataFrame([
+        {"Factor": f"{LABELS[k]}: {inputs[k]}", "Effect": v,
+         "Direction": "Raises risk" if v > 0 else "Lowers risk"} for k, v in top])
+    st.altair_chart(
+        alt.Chart(chart).mark_bar(cornerRadius=3).encode(
+            x=alt.X("Effect:Q", title="SHAP value (log-odds)"),
+            y=alt.Y("Factor:N", sort=None, title=None, axis=alt.Axis(labelLimit=260)),
+            color=alt.Color("Direction:N", title=None, legend=alt.Legend(orient="bottom"),
+                            scale=alt.Scale(domain=["Raises risk", "Lowers risk"],
+                                            range=["#c0392b", "#2e8b57"])),
+            tooltip=["Factor", alt.Tooltip("Effect:Q", format="+.2f")],
+        ).properties(height=300),
+        width="stretch")
+    st.caption("SHAP values describe the model's behaviour, not proven causes.")

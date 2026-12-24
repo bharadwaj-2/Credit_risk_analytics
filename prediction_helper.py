@@ -1,95 +1,53 @@
-import streamlit as st
-import pandas as pd
+import json
+from pathlib import Path
+
 import joblib
+import numpy as np
+import pandas as pd
+
+ROOT = Path(__file__).parent / "Risk_Modelling_Results"
+model = joblib.load(ROOT / "lightgbm.joblib")
+scale = joblib.load(ROOT / "scale.joblib")
+calibration = json.loads((ROOT / "calibration.json").read_text())
+
+# First entry of each list is the baseline category dropped during training.
+CATEGORIES = {
+    "loan_purpose": ["Auto", "Education", "Home", "Personal"],
+    "residence_type": ["Mortgage", "Owned", "Rented"],
+    "loan_type": ["Secured", "Unsecured"],
+}
+# Lower bounds of the calibrated default probability (a policy choice).
+MEDIUM_FROM, HIGH_FROM = 0.05, 0.20
 
 
-model = joblib.load("Risk_Modelling_Results/lightgbm.joblib")
-scale = joblib.load("Risk_Modelling_Results/scale.joblib")
-
-def prepare_data(input_dict):
-
-    data = {
-        "age": input_dict["age"],
-        "income": input_dict["income"],
-        "number_of_dependants": input_dict["number_of_dependants"],
-        "years_at_current_address": input_dict["years_at_current_address"],
-        "loan_amount": input_dict["loan_amount"],
-        "loan_tenure_months": input_dict["loan_tenure_months"],
-        "number_of_open_accounts": input_dict["number_of_open_accounts"],
-        "number_of_closed_accounts": input_dict["number_of_closed_accounts"],
-        "total_loan_months": input_dict["total_loan_months"],
-        "total_dpd": input_dict["total_dpd"],
-        "enquiry_count": input_dict["enquiry_count"],
-        "credit_utilization_ratio": input_dict["credit_utilization_ratio"],
-
-        "loan_purpose_Education": 1 if input_dict["loan_purpose"] == "Education" else 0,
-        "loan_purpose_Home": 1 if input_dict["loan_purpose"] == "Home" else 0,
-        "loan_purpose_Personal": 1 if  input_dict["loan_purpose"] == "Personal" else 0,
-
-        "residence_type_Owned": 1 if input_dict["residence_type"] == "Owned" else 0,
-        "residence_type_Rented": 1 if input_dict["residence_type"] == "Rented" else 0,
+def prepare_data(inputs):
+    numeric = list(scale.feature_names_in_)
+    data = pd.DataFrame([{c: inputs[c] for c in numeric}]).astype(float)
+    data[numeric] = scale.transform(data[numeric])
+    for name, values in CATEGORIES.items():
+        if inputs[name] not in values:
+            raise ValueError(f"Unknown {name}: {inputs[name]}")
+        for value in values[1:]:
+            data[f"{name}_{value}"] = int(inputs[name] == value)
+    return data[list(model.feature_name_)]
 
 
-        "loan_type_Unsecured": 1 if input_dict["loan_type"] == "Unsecured" else 0
-    }
+def risk_category(probability):
+    if probability >= HIGH_FROM:
+        return "High"
+    return "Medium" if probability >= MEDIUM_FROM else "Low"
 
-    data = pd.DataFrame([data])
 
-    num_cols = [
-    "age",
-    "income",
-    "number_of_dependants",
-    "years_at_current_address",
-    "loan_amount",
-    "loan_tenure_months",
-    "number_of_open_accounts",
-    "number_of_closed_accounts",
-    "total_loan_months",
-    "total_dpd",
-    "enquiry_count",
-    "credit_utilization_ratio"]
-    
-    data[num_cols] = scale.transform(data[num_cols])
+def predict(inputs):
+    """Return probability of default, risk category and per-feature SHAP contributions."""
+    data = prepare_data(inputs)
+    raw = model.predict(data, raw_score=True)[0]
+    probability = float(1 / (1 + np.exp(-(calibration["slope"] * raw + calibration["intercept"]))))
 
-    expected_columns = [
-    'age',
-    'income',
-    'number_of_dependants',
-    'years_at_current_address',
-    'loan_amount',
-    'loan_tenure_months',
-    'number_of_open_accounts',
-    'number_of_closed_accounts',
-    'total_loan_months',
-    'total_dpd',
-    'enquiry_count',
-    'credit_utilization_ratio',
-    'loan_purpose_Education',
-    'loan_purpose_Home',
-    'loan_purpose_Personal',
-    'residence_type_Owned',
-    'residence_type_Rented',
-    'loan_type_Unsecured'
-]
-    
-    data = data[expected_columns]
-
-    return data
-
-def predict(input_dict):
-
-    input_df = prepare_data(input_dict)
-
-    prediction = model.predict(input_df)[0]
-    probs = model.predict_proba(input_df)[0]
-
-    if prediction == 0:
-        return (
-            "Customer is having a convincing record and hence loan can be granted",
-            probs[0]
-        )
-    else:
-        return (
-            "Customer is not having a convincing record and there are high chances of default",
-            probs[1]
-        )
+    # LightGBM's built-in TreeSHAP; the last column is the base value.
+    shap_values = model.predict(data, pred_contrib=True)[0][:-1]
+    contributions = {}
+    for column, value in zip(data.columns, shap_values):
+        name = next((c for c in CATEGORIES if column.startswith(c + "_")), column)
+        contributions[name] = contributions.get(name, 0.0) + float(value)
+    return probability, risk_category(probability), contributions

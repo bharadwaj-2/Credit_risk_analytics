@@ -271,12 +271,15 @@ streamlit run main.py
 
 ---
 
+## Risk Categories and Explanations
+
+The app shows a calibrated probability of default (Platt scaling, fitted by `calibrate.py`): Low below 5%, Medium 5% to below 20%, High 20% and above. Each result lists the largest SHAP contributions for that applicant and can be downloaded as a PDF report.
+
+---
+
 ## Future Enhancements
 
 - SHAP visualisation dashboard within the web application
-- Individual prediction explanations
-- Risk categorisation (Low, Medium, High)
-- PDF report generation
 - Additional fairness metrics
 - Bias mitigation techniques
 - Model monitoring and drift detection
